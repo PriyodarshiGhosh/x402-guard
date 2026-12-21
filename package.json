@@ -1,0 +1,29 @@
+{
+  "name": "x402-guard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "start": "node dist/server.js",
+    "pay": "node dist/client.js",
+    "start:proxy": "node dist/proxy.js",
+    "demo:loop": "node dist/client.js --loop-demo",
+    "receipts:csv": "node dist/ledger-cli.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "latest",
+    "@x402/core": "latest",
+    "@x402/evm": "latest",
+    "@x402/fetch": "latest",
+    "@x402/hono": "latest",
+    "dotenv": "latest",
+    "hono": "latest",
+    "viem": "latest"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "typescript": "latest"
+  }
+}
