@@ -1,77 +1,87 @@
 # x402-guard
 
-A small local safety wrapper for x402 v2 payments on Base Sepolia. It wraps `@x402/fetch` and runs checks in `@x402/core`'s `onBeforePaymentCreation` hook, before an EVM payment is signed.
+**Spending limits and payment receipts for AI agents using x402.**
 
-## What the lock checks
+x402 lets software pay for APIs over HTTP. `x402-guard` is an open-source TypeScript wrapper that checks an agent's payment against local spending rules before the wallet signs it, then records the outcome in a local ledger.
 
-- **Budgets:** defaults to $0.05 per payment, $5 per agent in a rolling hour, and $20 per agent in a rolling day. Use the same `AGENT_ID` across cooperating sub-agents to share one budget.
-- **Repeat breaker:** allows 3 attempts per normalized endpoint within 10 seconds; attempt 4 is blocked before signing. Query strings are removed from the endpoint key.
-- **Price spike:** if a payment is over 3x the median of the last 10 settled payments to the same recipient and endpoint, it pauses for human approval.
-- **New recipient approval:** the first payment to a recipient pauses for human approval. By default, type `APPROVE` in the paying terminal; any other answer denies it. Optionally, set up remote review links for Slack/Discord.
-- **Ledger:** SQLite stores payment attempts, outcomes, transaction hashes, agent/task/customer IDs, and policy denials. SQLite lock waits are capped at 750 ms; database or policy errors abort payment creation.
+> Early testnet prototype. This repository currently demonstrates Base Sepolia test USDC; it is not audited or intended to protect production funds.
 
-The lock accepts Base Sepolia USDC only. x402 core's own $1 per-payment default remains active as another cap.
+## What it does
 
-## Run
+- Sets per-payment and rolling hourly/daily spend limits.
+- Stops repeated requests to the same endpoint with a circuit breaker.
+- Pauses first-time recipients and unusual price increases for human approval.
+- Records attempts, decisions, transaction hashes, and agent/task/customer IDs in SQLite.
+- Exports the ledger to CSV.
+- Can send approval notifications to Slack or Discord via an incoming webhook.
 
-Requires Node.js 22.13+ (for built-in SQLite), `npm install`, and a funded Base Sepolia test wallet in `.env`.
+The guard wraps [`@x402/fetch`](https://www.npmjs.com/package/@x402/fetch) and checks payments through `@x402/core`'s `onBeforePaymentCreation` hook. It does not custody funds. The demo is configured for Base Sepolia USDC, with a $0.05 per-payment cap, $5 rolling hourly budget, $20 rolling daily budget, and a repeat limit of three endpoint attempts per 10 seconds. These defaults can be changed in the source/configuration.
+
+## Demo
+
+The included loop demo sends three $0.01 test payments to a local x402 seller, then blocks call 4 onward before signing. It logs the settled and blocked attempts for receipt export.
 
 ```bash
+npm install
+cp .env.example .env
+# Add a Base Sepolia test wallet private key to .env
 npm run build
 npm start
 ```
 
-In another terminal, start the agent proxy:
-
-```bash
-npm run start:proxy
-```
-
-Agents can now send a JSON request to `http://127.0.0.1:4024/fetch`:
-
-```bash
-curl -X POST http://127.0.0.1:4024/fetch \
-  -H 'content-type: application/json' \
-  -d '{"url":"http://localhost:4021/paid","agent_id":"research-agent","task_id":"weather-summary","customer_id":"customer-42"}'
-```
-
-For a direct smoke request, `npm run pay` uses `X402_URL` from `.env`. The first payment to a recipient asks for approval. The client records the result in `spend.sqlite`.
-
-## Show the loop breaker
-
-With a few cents of **test USDC** in the wallet, run this in the payer terminal:
+In another terminal:
 
 ```bash
 npm run demo:loop
 ```
 
-It attempts the paid endpoint 15 times. The first 3 requests can pay; call 4 and later are denied before the client signs. Keep this pointed at Base Sepolia and use the dedicated test wallet.
+The demo uses testnet funds. Keep it on Base Sepolia and use a dedicated test wallet.
 
-## Receipt export
+## Use as a local agent proxy
+
+Start the proxy in another terminal:
+
+```bash
+npm run start:proxy
+```
+
+Send a paid request through `http://127.0.0.1:4024/fetch`:
+
+```bash
+curl -X POST http://127.0.0.1:4024/fetch -H 'content-type: application/json' -d '{"url":"http://localhost:4021/paid","agent_id":"research-agent","task_id":"weather-summary","customer_id":"customer-42"}'
+```
+
+The first payment to a recipient asks for approval in the payer terminal by default. For direct client testing, set `X402_URL` in `.env` and run `npm run pay`.
+
+## Receipts
 
 ```bash
 npm run receipts:csv
 ```
 
-This writes `receipts.csv` in the current folder. Set `AGENT_ID`, `TASK_ID`, and `CUSTOMER_ID` in `.env` as defaults, or pass `agent_id`, `task_id`, and `customer_id` per proxy request. `BUDGET_GROUP_ID` is the shared rolling-budget key; keep it the same for all sub-agents that share a wallet. Set `LEDGER_PATH` to use another local SQLite file.
+This writes `receipts.csv`. Set `AGENT_ID`, `TASK_ID`, and `CUSTOMER_ID` in `.env` as defaults, or pass them per proxy request. Set `BUDGET_GROUP_ID` to share a rolling budget across agents, and `LEDGER_PATH` to select a different SQLite file.
 
-## Optional Slack / Discord alert
+## Slack or Discord approval notifications
 
-Set `APPROVAL_WEBHOOK_URL` to an incoming webhook URL in `.env`. The lock posts pending and final decisions. Keep the URL private.
-
-For remote Approve/Deny links:
-
-1. Start a Cloudflare Quick Tunnel to **only** the approval port and restrict it to your email (requires `cloudflared` 2026.9.2+):
-
-   ```bash
-   cloudflared tunnel --url http://127.0.0.1:4023 --allowed-mail you@example.com
-   ```
-
-2. Copy the printed `https://...trycloudflare.com` URL into `.env` as `APPROVAL_PUBLIC_BASE_URL`, and set your Slack or Discord `APPROVAL_WEBHOOK_URL` there.
-3. Start or restart `npm run start:proxy`. Keep the tunnel running in its terminal.
-
-Do not tunnel the paid proxy on port 4024. The approval page uses a random one-use token and expires after two minutes. If the public base URL is blank, approval stays in the local terminal.
+Set `APPROVAL_WEBHOOK_URL` in `.env` to an incoming webhook. For remote approval links, also set `APPROVAL_PUBLIC_BASE_URL` to the approval service's public URL. See the tunnel instructions and security notes below. Never commit `.env` or share webhook URLs.
 
 ## Fail-closed behavior
 
-Only successful policy evaluation and a committed SQLite budget reservation allow the x402 hook to continue to signing. Invalid payment data, a policy error, SQLite busy timeout, or required webhook failure blocks payment creation. If the process exits while a payment is in an uncertain state, its `reserved` amount stays counted until a human resolves the ledger; this is conservative by design.
+The payment hook continues to signing only after the policy check succeeds and the SQLite budget reservation is committed. Invalid payment data, policy errors, or a SQLite busy timeout block payment creation. If a process exits while a payment is in an uncertain state, its reservation remains counted until a human resolves the ledger.
+
+## Requirements and setup
+
+- Node.js 22.13 or newer (uses Node's built-in SQLite module)
+- A Base Sepolia wallet with test USDC for the demo
+
+Copy `.env.example` to `.env` and configure the test wallet. Never put a funded mainnet key in this project. The SQLite database, `.env`, build output, and CSV export are ignored by Git.
+
+## Project status
+
+This is a small, local-first prototype. It has been exercised against a local x402 seller on Base Sepolia. Slack/Discord approval delivery and remote approval links still need more end-to-end testing. There is no production deployment, mainnet support claim, security audit, or guarantee that every failure mode is covered.
+
+Issues and feedback are welcome, especially from developers building agents that make x402 payments.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
