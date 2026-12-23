@@ -16,7 +16,7 @@ Updated: 2026-12-23
 
 ## Validation previously performed
 
-The changes were checked with npm build/check, Cargo fmt/check (offline), shell syntax checks, `docker compose config --quiet`, and `git diff --check`. On 2026-12-23 the user confirmed Docker Compose started, the dashboard payment completed, and PostgreSQL showed `settled` rows with transaction hashes. The user also confirmed a rapid repeat request was blocked with `repeat_circuit_breaker` and now sees that denial as `blocked` in the dashboard. The Rust circuit-breaker path records a `blocked`/`deny` payment_attempt before returning. The seller now supports `PRICE_USD` (Compose `SELLER_PRICE`, default 0.01) so a $0.03 quote can trigger the existing price-spike approval rule after settled $0.01 payments. `npm run build`, `docker compose config --quiet`, and `git diff --check` pass for these changes.
+The changes were checked with npm build/check, Cargo fmt/check (offline), shell syntax checks, `docker compose config --quiet`, and `git diff --check`. On 2026-12-23 the user confirmed Docker Compose started, the dashboard payment completed, and PostgreSQL showed `settled` rows with transaction hashes. A rapid repeat request was blocked with `repeat_circuit_breaker` and recorded as `blocked` in the dashboard. The Rust circuit-breaker path records a `blocked`/`deny` payment_attempt before returning. The seller supports `PRICE_USD` (Compose `SELLER_PRICE`, default 0.01) so a $0.03 quote triggers the existing price-spike approval rule after settled $0.01 payments. The user approved the $0.03 request in the dashboard; PostgreSQL confirmed 30000 atomic units, `settled`/`allow`, and approval reason `price_spike` with approval status `approved`. This validates the local allow, repeat-block, human-approval, settlement, and receipt flow. `npm run build`, `docker compose config --quiet`, and `git diff --check` pass for these changes.
 
 ## Git and GitHub state at handoff
 
@@ -27,8 +27,8 @@ The changes were checked with npm build/check, Cargo fmt/check (offline), shell 
 
 ## Next steps
 
-1. Run `SELLER_PRICE=0.03 docker compose up -d --build seller`, submit a dashboard payment, and decide the resulting price-spike approval. Confirm approval/denial and ledger status, then restore the default $0.01 seller with `docker compose up -d --build seller`.
-2. Commit outstanding source/docs/handoff updates; ensure `.env` and other secrets are ignored and absent from commits.
-3. Once GitHub CLI auth and network access work, push `main` to `origin`.
-4. Continue local Compose validation with tenant separation and policy-change flows.
+1. Restore the default $0.01 sample seller with `docker compose up -d --build seller` (without `SELLER_PRICE` set) if continuing normal demos.
+2. Continue local Compose validation with two-tenant isolation and policy-change flows; no signup/login or tenant administration UI exists yet.
+3. Commit any further intended changes; ensure `.env` and other secrets are ignored and absent from commits.
+4. Once GitHub CLI auth and network access work, push `main` to `origin`.
 5. Longer product gaps: real tenant signup/login and provisioning, explicit tenant administration, robust production auth/secrets, hosted deployment, and broader integration/operational verification.
