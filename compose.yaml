@@ -73,6 +73,7 @@ services:
     command: ["node", "dist/server.js"]
     environment:
       PAY_TO: ${PAY_TO:-}
+      PRICE_USD: ${SELLER_PRICE:-0.01}
       PORT: 4021
     ports:
       - "127.0.0.1:${SELLER_PORT:-4021}:4021"
