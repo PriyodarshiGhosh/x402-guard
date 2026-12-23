@@ -2,7 +2,7 @@
 
 **Spending limits and payment receipts for AI agents using x402.**
 
-x402 lets software pay for APIs over HTTP. The current runnable prototype is a local TypeScript wrapper that checks an agent's payment against spending rules before signing, then records the outcome in SQLite. A Rust rewrite and multi-tenant product architecture are now in progress; see [ARCHITECTURE.md](ARCHITECTURE.md).
+x402 lets software pay for APIs over HTTP. This repository contains a local TypeScript x402 payer and proxy, plus an early Rust/PostgreSQL tenant control plane. In the Docker test setup, the control plane reserves tenant budget and records payment outcomes while the local Node gateway holds the test wallet key and signs payments. See [ARCHITECTURE.md](ARCHITECTURE.md) for the intended product architecture and remaining work.
 
 > Early testnet prototype. This repository currently demonstrates Base Sepolia test USDC; it is not audited or intended to protect production funds.
 
@@ -15,7 +15,7 @@ x402 lets software pay for APIs over HTTP. The current runnable prototype is a l
 - Exports the ledger to CSV.
 - Can send approval notifications to Slack or Discord via an incoming webhook.
 
-The TypeScript prototype wraps [`@x402/fetch`](https://www.npmjs.com/package/@x402/fetch) and checks payments through `@x402/core`'s `onBeforePaymentCreation` hook. Its local process reads a test wallet key from `.env` and can sign for that wallet; never use a funded mainnet key with this prototype. The planned hosted control plane will never receive customer wallet keys; the customer-run gateway will sign locally. The demo is configured for Base Sepolia USDC, with a $0.05 per-payment cap, $5 rolling hourly budget, $20 rolling daily budget, and a repeat limit of three endpoint attempts per 10 seconds.
+The TypeScript payer wraps [`@x402/fetch`](https://www.npmjs.com/package/@x402/fetch) and checks payments through `@x402/core`'s `onBeforePaymentCreation` hook. It reads a test wallet key from `.env` and signs locally; never use a funded mainnet key with this prototype. In control-plane mode, the Rust service owns tenant policy, durable budget reservations, approvals, and receipts, while the customer-run gateway keeps the wallet key locally. The example policy uses Base Sepolia USDC, a $0.05 per-payment cap, $5 rolling hourly budget, $20 rolling daily budget, and a repeat limit of three endpoint attempts per 10 seconds.
 
 ## Demo
 
@@ -89,13 +89,13 @@ Reservation JSON uses `amount_atomic` as a decimal string, for example `"10000"`
 
 ### Docker test deployment
 
-The repository includes Docker build targets for the Rust control plane and local payer gateway. Keep `.env` private and set `EVM_PRIVATE_KEY` to a dedicated Base Sepolia test key. Bootstrap a tenant once with the steps above, then put the printed token in `GATEWAY_TOKEN` and set `CONTROL_PLANE_URL=http://127.0.0.1:4025` in `.env`. Start the services with:
+The repository includes Docker build targets for the Rust control plane and local payer gateway. Keep `.env` private and set `EVM_PRIVATE_KEY` to a dedicated Base Sepolia test key. Bootstrap a tenant once with the steps above, then save the printed token as `GATEWAY_TOKEN` in `.env`. Compose configures the gateway to reach the control plane at `http://control-plane:4025` over the private Compose network; `CONTROL_PLANE_URL` in `.env` is for running the gateway directly on the host. Start the services with:
 
 ```bash
 docker compose up -d --build control-plane gateway
 ```
 
-The command also starts the sample paid seller on port 4021. The browser dashboard defaults to the internal seller URL, and the Rust control plane allows that exact HTTP hostname only in this local Compose setup. Open [http://127.0.0.1:4024/dashboard](http://127.0.0.1:4024/dashboard). The first time you approve or deny a payment, enter an owner/admin/operator email and the separate review token from `.env`. Create the review token with `openssl rand -hex 32`; do not reuse the gateway token. Set `APPROVAL_WEBHOOK_URL` for Slack or Discord notifications. To include a dashboard link in that message, set `DASHBOARD_PUBLIC_BASE_URL` to an HTTPS tunnel or deployment URL that protects access.
+The command also starts the sample paid seller. The browser dashboard defaults to the internal seller URL, and the Rust control plane allows that exact HTTP hostname only in this local Compose setup. Open [http://127.0.0.1:4024/dashboard](http://127.0.0.1:4024/dashboard) with the default ports. If a host port is already occupied, set `PROXY_PORT` or `CONTROL_PLANE_PORT` in `.env` to an available port; for example, `PROXY_PORT=4027` makes the dashboard available at `http://127.0.0.1:4027/dashboard`. Compose's internal service ports stay unchanged. The first time you approve or deny a payment, enter an owner/admin/operator email and the separate review token from `.env`. Create the review token with `openssl rand -hex 32`; do not reuse the gateway token. Set `APPROVAL_WEBHOOK_URL` for Slack or Discord notifications. To include a dashboard link in that message, set `DASHBOARD_PUBLIC_BASE_URL` to an HTTPS tunnel or deployment URL that protects access.
 
 The CLI remains available for approval review:
 
@@ -149,7 +149,7 @@ Copy `.env.example` to `.env` and configure the test wallet. Never put a funded 
 
 ## Project status
 
-The repository includes an exercised TypeScript Base Sepolia demo and a Rust tenant control plane wired to the local gateway, dashboard, approvals, and Docker Compose test deployment. This turn's changes pass build and static checks; the new Docker/PostgreSQL/Rust-backed payment path still needs a live end-to-end run with your local test wallet and tenant credentials. The wallet signing adapter is still Node/TypeScript rather than native Rust. There is no production deployment, mainnet support claim, or security audit.
+The repository includes a runnable TypeScript Base Sepolia demo and an early Rust tenant control plane wired to the local Node gateway, dashboard, approvals, and Docker Compose test deployment. The Docker/PostgreSQL/Rust-backed path still needs a complete live end-to-end run with local test wallet and tenant credentials. The wallet signing adapter is still Node/TypeScript rather than native Rust. There is no customer signup/login or tenant provisioning UI, production deployment, mainnet support claim, or security audit. See [SESSION_HANDOFF.md](SESSION_HANDOFF.md) for the latest implementation and local troubleshooting context.
 
 Issues and feedback are welcome, especially from developers building agents that make x402 payments.
 
