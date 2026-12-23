@@ -3,6 +3,7 @@ node_modules/
 *.log
 
 dist/
+rust/target/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

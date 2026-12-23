@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+node_modules
+dist
+target
+*.sqlite
+*.sqlite-*
+receipts.csv
+coverage

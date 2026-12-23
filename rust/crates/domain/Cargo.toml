@@ -1,0 +1,9 @@
+[package]
+name = "x402-guard-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Tenant-aware domain types for x402-guard"
+
+[dependencies]

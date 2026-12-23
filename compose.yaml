@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-x402guard}
+      POSTGRES_USER: ${POSTGRES_USER:-x402guard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-development-only}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-local-runtime-only}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-54329}:5432"
+    volumes:
+      - x402guard-postgres:/var/lib/postgresql/data
+      - ./rust/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  control-plane:
+    build:
+      context: .
+      target: control-plane
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://x402guard_runtime:${APP_DB_PASSWORD:-local-runtime-only}@postgres:5432/${POSTGRES_DB:-x402guard}
+      CONTROL_PLANE_BIND: 0.0.0.0:4025
+      X402_GUARD_DEV_HTTP_HOSTS: seller
+      APPROVAL_REVIEW_TOKEN: ${APPROVAL_REVIEW_TOKEN:-}
+      RUST_LOG: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CONTROL_PLANE_PORT:-4025}:4025"
+
+  gateway:
+    build:
+      context: .
+      target: gateway
+    restart: unless-stopped
+    environment:
+      EVM_PRIVATE_KEY: ${EVM_PRIVATE_KEY:-}
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:-}
+      CONTROL_PLANE_URL: http://control-plane:4025
+      CONTROL_PLANE_APPROVAL_TIMEOUT_MS: ${CONTROL_PLANE_APPROVAL_TIMEOUT_MS:-120000}
+      APPROVAL_WEBHOOK_URL: ${APPROVAL_WEBHOOK_URL:-}
+      DASHBOARD_PUBLIC_BASE_URL: ${DASHBOARD_PUBLIC_BASE_URL:-}
+      PROXY_HOST: 0.0.0.0
+      PROXY_PORT: 4024
+      LEDGER_PATH: /app/data/spend.sqlite
+      DEFAULT_DEMO_PAYMENT_URL: http://seller:4021/paid
+      MAX_PER_PAYMENT_USD: ${MAX_PER_PAYMENT_USD:-0.05}
+      MAX_HOURLY_SPEND_USD: ${MAX_HOURLY_SPEND_USD:-5}
+      MAX_DAILY_SPEND_USD: ${MAX_DAILY_SPEND_USD:-20}
+      MAX_ENDPOINT_CALLS: ${MAX_ENDPOINT_CALLS:-3}
+      ENDPOINT_WINDOW_MS: ${ENDPOINT_WINDOW_MS:-10000}
+    depends_on:
+      control-plane:
+        condition: service_started
+      seller:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${PROXY_PORT:-4024}:4024"
+    volumes:
+      - x402guard-gateway-data:/app/data
+
+  seller:
+    build:
+      context: .
+      target: gateway
+    command: ["node", "dist/server.js"]
+    environment:
+      PAY_TO: ${PAY_TO:-}
+      PORT: 4021
+    ports:
+      - "127.0.0.1:${SELLER_PORT:-4021}:4021"
+
+volumes:
+  x402guard-postgres:
+  x402guard-gateway-data:

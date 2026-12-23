@@ -21,6 +21,13 @@ export type LedgerRow = {
   tx_hash: string | null;
 };
 
+export type DashboardSummary = {
+  totalEntries: number;
+  settledSpend24h: number;
+  pendingAmount: number;
+  blocked24h: number;
+};
+
 export class Ledger {
   private readonly db: DatabaseSync;
 
@@ -176,6 +183,48 @@ export class Ledger {
 
   rows(): LedgerRow[] {
     return this.db.prepare("SELECT * FROM payments ORDER BY id").all() as unknown as LedgerRow[];
+  }
+
+  dashboardSummary(): DashboardSummary {
+    const since = Date.now() - 24 * 60 * 60 * 1000;
+    const result = this.db.prepare(`
+      SELECT
+        COUNT(*) AS total_entries,
+        COALESCE(SUM(CASE WHEN status = 'settled' AND finalized_at >= ? THEN amount_usd ELSE 0 END), 0) AS settled_spend_24h,
+        COALESCE(SUM(CASE WHEN status = 'reserved' THEN amount_usd ELSE 0 END), 0) AS pending_amount,
+        SUM(CASE WHEN status IN ('blocked', 'denied') AND created_at >= ? THEN 1 ELSE 0 END) AS blocked_24h
+      FROM payments
+    `).get(since, since) as {
+      total_entries: number;
+      settled_spend_24h: number;
+      pending_amount: number;
+      blocked_24h: number | null;
+    };
+    return {
+      totalEntries: Number(result.total_entries),
+      settledSpend24h: Number(result.settled_spend_24h),
+      pendingAmount: Number(result.pending_amount),
+      blocked24h: Number(result.blocked_24h ?? 0),
+    };
+  }
+
+  dashboardRows(options: { status?: string; search?: string; limit?: number } = {}): LedgerRow[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (options.status && options.status !== "all") {
+      clauses.push("status = ?");
+      params.push(options.status);
+    }
+    const search = options.search?.trim();
+    if (search) {
+      const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+      clauses.push("(agent_id LIKE ? ESCAPE '\\' OR task_id LIKE ? ESCAPE '\\' OR customer_id LIKE ? ESCAPE '\\' OR resource_url LIKE ? ESCAPE '\\' OR reason LIKE ? ESCAPE '\\' OR tx_hash LIKE ? ESCAPE '\\')");
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+    }
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 100)));
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    return this.db.prepare(`SELECT * FROM payments ${where} ORDER BY id DESC LIMIT ?`)
+      .all(...params, limit) as unknown as LedgerRow[];
   }
 
   close(): void {

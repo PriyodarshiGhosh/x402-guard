@@ -12,6 +12,12 @@ type Pending = {
 export class ApprovalStore {
   private readonly pending = new Map<string, Pending>();
 
+  listPending(): Array<{ id: string; token: string; details: string; expiresAt: number }> {
+    return [...this.pending.entries()]
+      .filter(([, item]) => item.expiresAt > Date.now())
+      .map(([id, item]) => ({ id, token: item.token, details: item.details, expiresAt: item.expiresAt }));
+  }
+
   open(details: string, timeoutMs: number): {
     id: string;
     token: string;

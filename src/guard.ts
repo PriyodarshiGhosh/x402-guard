@@ -36,6 +36,7 @@ export class PaymentGuard {
   private readonly maxEndpointCalls = numberSetting("MAX_ENDPOINT_CALLS", 3);
   private readonly endpointWindowMs = numberSetting("ENDPOINT_WINDOW_MS", 10_000);
   private readonly webhookUrl = process.env.APPROVAL_WEBHOOK_URL;
+  private readonly approvalUiEnabled = process.env.APPROVAL_UI_ENABLED === "1";
   private readonly approvalPublicBaseUrl = this.readApprovalBaseUrl();
 
   async beforePayment(payment: GuardPayment, labels: PaymentIdentity = {}): Promise<{ reservationId?: number; blocked?: string }> {
@@ -160,6 +161,19 @@ export class PaymentGuard {
       }
       const decision = await pending.result;
       await this.notify({ status: decision.approved ? "approved remotely" : "denied or timed out remotely", ...payment });
+      return decision.approved;
+    }
+
+    if (this.approvalUiEnabled) {
+      const pending = approvalStore.open(details, 120_000);
+      try {
+        await this.notify({ status: "pending approval", ...payment });
+      } catch (error) {
+        approvalStore.decide(pending.id, pending.token, false);
+        throw error;
+      }
+      const decision = await pending.result;
+      await this.notify({ status: decision.approved ? "approved in local dashboard" : "denied or timed out in local dashboard", ...payment });
       return decision.approved;
     }
 
