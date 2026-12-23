@@ -601,6 +601,36 @@ async fn reserve_payment(
     .await;
     match endpoint_attempts {
         Ok(count) if count >= i64::from(policy.max_endpoint_attempts) => {
+            let attempt_id = Uuid::new_v4();
+            if sqlx::query(
+                "INSERT INTO payment_attempts (id, tenant_id, environment_id, agent_id, task_id, customer_id, \
+                 resource_origin, network, asset, pay_to, amount_atomic, decision, status, policy_version, \
+                 idempotency_key, intent_hash) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::numeric, 'deny', 'blocked', $12, $13, $14)",
+            )
+            .bind(attempt_id)
+            .bind(tenant_id)
+            .bind(environment_id)
+            .bind(&request.agent_id)
+            .bind(&request.task_id)
+            .bind(&request.customer_id)
+            .bind(&origin)
+            .bind(&request.network)
+            .bind(&request.asset)
+            .bind(&request.pay_to)
+            .bind(&request.amount_atomic)
+            .bind(policy_version)
+            .bind(&request.idempotency_key)
+            .bind(&intent_hash)
+            .execute(&mut *tx)
+            .await
+            .is_err()
+            {
+                return reserve_error(StatusCode::SERVICE_UNAVAILABLE, "reservation_unavailable");
+            }
+            if tx.commit().await.is_err() {
+                return reserve_error(StatusCode::SERVICE_UNAVAILABLE, "reservation_unavailable");
+            }
             return reserve_error(StatusCode::FORBIDDEN, "repeat_circuit_breaker");
         }
         Ok(_) => {}

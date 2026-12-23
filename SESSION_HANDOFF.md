@@ -16,7 +16,7 @@ Updated: 2026-12-23
 
 ## Validation previously performed
 
-The changes were checked with npm build/check, Cargo fmt/check (offline), shell syntax checks, `docker compose config --quiet`, and `git diff --check`. Docker runtime behavior was being exercised by the user locally. Recent user-reported issue was `environment_unavailable`; the code was updated to use an advisory transaction lock for reservation serialization. Rebuild/restart Compose and inspect control-plane/gateway logs if it persists.
+The changes were checked with npm build/check, Cargo fmt/check (offline), shell syntax checks, `docker compose config --quiet`, and `git diff --check`. On 2026-12-23 the user confirmed Docker Compose started, the dashboard payment completed, and PostgreSQL showed `settled` rows with transaction hashes. The user also confirmed a rapid repeat request was blocked with `repeat_circuit_breaker`. The Rust circuit-breaker path originally returned before recording that denial; current uncommitted source now writes a `blocked`/`deny` payment_attempt before returning. Rust fmt/check pass. Rebuild the control-plane container and repeat the blocked request to verify the new ledger row.
 
 ## Git and GitHub state at handoff
 
@@ -27,8 +27,8 @@ The changes were checked with npm build/check, Cargo fmt/check (offline), shell 
 
 ## Next steps
 
-1. Check `gh auth status` and `git status --short`.
-2. Commit this handoff note and any other intended uncommitted project changes; verify `.env` and other secrets are ignored and absent from the commit.
-3. Once GitHub CLI auth is valid, push `main` to `origin`.
-4. Resume the local Compose end-to-end flow: check `docker compose ps -a`, logs for control-plane/gateway, confirm tenant/environment credentials and policy, then use the dashboard/payment request to verify allow/block/approval and ledger behavior.
+1. Rebuild the control plane with `docker compose up -d --build control-plane`, repeat a rapid request to trigger the breaker, and query `payment_attempts` to confirm it is recorded as blocked with no transaction hash.
+2. Commit outstanding README, Rust ledger, and handoff updates; ensure `.env` and other secrets are ignored and absent from commits.
+3. Once GitHub CLI auth and network access work, push `main` to `origin`.
+4. Continue local Compose validation with approval, tenant separation, and policy-change flows.
 5. Longer product gaps: real tenant signup/login and provisioning, explicit tenant administration, robust production auth/secrets, hosted deployment, and broader integration/operational verification.
