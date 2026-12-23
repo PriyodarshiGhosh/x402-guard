@@ -2,33 +2,55 @@
 
 Updated: 2026-12-23
 
-## Project and goal
+## Product status
 
-`x402-guard` is an early, tenant-aware payment guard for x402 agent payments. The local TypeScript x402 wallet client is being put behind a Rust/Postgres control plane and a gateway. Intended flow: tenant policy reserves budget before signing, the client claims signing permission, wallet pays through x402, and the outcome is recorded. A dashboard presents payment/approval information. This is an MVP, not a finished hosted multi-customer product; there is not yet a customer signup/login or tenant provisioning UI.
+The local Base Sepolia demo now verifies the main payment safety flow end to end. It is still an MVP, not a hosted multi-customer product. There is no customer signup/login, tenant provisioning UI, production deployment, mainnet readiness, or security audit.
 
-## Current implementation
+## What is implemented
 
-- Rust control plane with tenant-scoped policy, gateway credentials, budget reservations, payment attempts, approval decisions, ledger and summary endpoints.
-- TypeScript gateway/client integration calls the control plane before signing and records outcomes; gateway dashboard and approval handling are wired to the tenant APIs.
-- Postgres migrations, Docker Compose services, local bootstrap/policy/token scripts, and a local seller for the x402 demo.
-- Local policy and gateway credentials live in ignored `.env`; do not commit or share it. Rotate any credentials if exposed.
-- Existing account in the demo flow was tenant `demo`, environment `development`; verify local state before assuming it is still configured.
+- TypeScript x402 payer and gateway keep the test wallet key locally, call the Rust control plane before signing, and record the payment outcome.
+- Rust control plane owns tenant/environment policy checks, durable budget reservations, repeat circuit breaker, approval records, and payment ledger APIs.
+- PostgreSQL stores tenant-scoped policy, reservations, attempts, approvals, and transaction hashes.
+- Local dashboard can submit test payments, show ledger/receipt data, and approve or deny requests using an operator email and separate approval review token.
+- Compose starts PostgreSQL, Rust control plane, TypeScript gateway, and a sample paid seller.
+- Sample seller price is configurable with `SELLER_PRICE` in Compose (default `$0.01`) to trigger price-spike approval tests.
+- The dashboard currently operates against the configured tenant; it has no login, workspace selector, or tenant provisioning screens.
 
-## Validation previously performed
+## Verified locally on 2026-12-23
 
-The changes were checked with npm build/check, Cargo fmt/check (offline), shell syntax checks, `docker compose config --quiet`, and `git diff --check`. On 2026-12-23 the user confirmed Docker Compose started, the dashboard payment completed, and PostgreSQL showed `settled` rows with transaction hashes. A rapid repeat request was blocked with `repeat_circuit_breaker` and recorded as `blocked` in the dashboard. The Rust circuit-breaker path records a `blocked`/`deny` payment_attempt before returning. The seller supports `PRICE_USD` (Compose `SELLER_PRICE`, default 0.01) so a $0.03 quote triggers the existing price-spike approval rule after settled $0.01 payments. The user approved the $0.03 request in the dashboard; PostgreSQL confirmed 30000 atomic units, `settled`/`allow`, and approval reason `price_spike` with approval status `approved`. This validates the local allow, repeat-block, human-approval, settlement, and receipt flow. `npm run build`, `docker compose config --quiet`, and `git diff --check` pass for these changes.
+User ran Docker Compose and tested the dashboard against the Rust-backed gateway:
 
-## Git and GitHub state at handoff
+1. A normal payment settled and appeared in Postgres with a transaction hash.
+2. A rapid repeated endpoint request was blocked as `repeat_circuit_breaker` before signing. The denial is recorded as a blocked payment attempt.
+3. With the seller price raised from `$0.01` to `$0.03`, the Rust control plane created a `price_spike` approval. The user approved it in the dashboard; Postgres showed `amount_atomic=30000`, `status=settled`, `decision=allow`, approval status `approved`, and a transaction hash.
 
-- Branch: `main`
-- Remote: `https://github.com/PriyodarshiGhosh/x402-guard.git`
-- Previous local implementation commit: `fce2f77 Build tenant-scoped payment guard MVP`
-- On 2026-12-23, `gh auth status` still reported invalid tokens for both saved GitHub CLI accounts (`PriyodarshiGhosh` and `Priyodarshighos`). Therefore GitHub push is blocked until `gh auth login -h github.com` completes successfully in the user's Mac Terminal. Do not request or store the token in chat.
+These checks validate the local allow, block, human approval, settlement, and receipt path. They do not prove tenant isolation or production readiness.
 
-## Next steps
+## Immediate local follow-up
 
-1. Restore the default $0.01 sample seller with `docker compose up -d --build seller` (without `SELLER_PRICE` set) if continuing normal demos.
-2. Continue local Compose validation with two-tenant isolation and policy-change flows; no signup/login or tenant administration UI exists yet.
-3. Commit any further intended changes; ensure `.env` and other secrets are ignored and absent from commits.
-4. Once GitHub CLI auth and network access work, push `main` to `origin`.
-5. Longer product gaps: real tenant signup/login and provisioning, explicit tenant administration, robust production auth/secrets, hosted deployment, and broader integration/operational verification.
+Restore the sample seller to `$0.01` for regular demos by running without a `SELLER_PRICE` override:
+
+```bash
+cd ~/x402-guard && docker compose up -d --build seller
+```
+
+To repeat the approval demo, use `SELLER_PRICE=0.03 docker compose up -d --build seller`, submit a dashboard payment, and decide it in the Human approvals panel. The separate approval review token is in the ignored local `.env`; never commit or paste it into chat.
+
+## What remains
+
+Prioritize these in order:
+
+1. **Tenant isolation verification:** create a second test tenant/environment and prove credentials, policies, budgets, payment records, and approvals cannot cross tenants. This has not been tested yet.
+2. **Tenant onboarding and authentication:** add customer login, workspace/member management, environment creation, and policy/credential setup UI. At present, tenant setup uses admin CLI/scripts.
+3. **Operator experience:** add authenticated dashboard access, tenant/environment switching, policy editing, and a clearer managed approval flow.
+4. **Integration validation:** test Slack/Discord notifications and delivery behavior; MCP support is not implemented in this product path yet.
+5. **Rust boundary decision:** Rust is the control plane, but gateway, x402 client, and wallet signing remain TypeScript. A native Rust gateway/signer is still future work if the product must be Rust end to end.
+6. **Production readiness:** HTTPS, managed secrets, backups, monitoring, deployment automation, recovery procedures, load/concurrency checks, and an independent security review. Do not use mainnet funds before this work.
+
+## Git state
+
+- Branch: `main`; remote: `https://github.com/PriyodarshiGhosh/x402-guard.git`.
+- Latest local commit at this update: `a78576e Update handoff with verified approval flow`.
+- Current working tree was clean before this handoff edit.
+- The commits are local and have not been pushed. Latest `gh auth status` reports invalid tokens for saved accounts `PriyodarshiGhosh` and `Priyodarshighos`; recent push attempts also failed with `Could not resolve host: github.com`.
+- After this handoff update, commit it and any intended edits, then authenticate in the user's Mac Terminal and push `main` when GitHub connectivity works. Never include `.env` or local secrets in a commit.
